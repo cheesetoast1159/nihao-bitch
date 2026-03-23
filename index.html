@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Rhythm</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+html,body{
+  height:100%;width:100%;
+  overflow:hidden;
+  touch-action:none;
+  user-select:none;
+  -webkit-tap-highlight-color:transparent;
+  background:#111;
+  color:#fff;
+  font-family:monospace;
+}
+body{display:flex;flex-direction:column;}
+
+/* HUD */
+#hud{
+  flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:10px 16px;
+  background:#1a1a1a;
+  border-bottom:2px solid #333;
+  font-size:clamp(13px,3.5vw,18px);
+  letter-spacing:1px;
+}
+#score-val{color:#fff;font-weight:bold;}
+#combo-val{color:#aaa;}
+#life-val{color:#ff4444;font-weight:bold;}
+#speed-val{color:#555;font-size:clamp(10px,2.5vw,13px);}
+
+/* GAME */
+#game{
+  position:relative;
+  flex:1;
+  width:100%;
+  overflow:hidden;
+  cursor:pointer;
+  background:#111;
+}
+
+/* Hit line — dead centre */
+#hit-line{
+  position:absolute;
+  left:0;right:0;
+  height:3px;
+  background:#fff;
+  z-index:4;
+  /* top set by JS to 50% */
+}
+
+/* Lane columns */
+.lane{
+  position:absolute;
+  top:0;bottom:0;
+  z-index:1;
+  border-right:1px solid #222;
+}
+
+/* Tap targets — circles at hit line per lane */
+.target{
+  position:absolute;
+  z-index:3;
+  border-radius:50%;
+  border:2px solid #444;
+  background:#1a1a1a;
+  transform:translate(-50%,-50%);
+  transition:border-color .08s, background .08s;
+  pointer-events:none;
+}
+.target.lit{
+  border-color:#fff;
+  background:#333;
+}
+
+/* Tiles */
+.tile{
+  position:absolute;
+  z-index:2;
+  border-radius:5px;
+  pointer-events:none;
+  display:flex;align-items:center;justify-content:center;
+  font-size:clamp(10px,2.5vw,15px);
+  font-weight:bold;
+  color:rgba(255,255,255,.5);
+}
+/* top tiles slide DOWN */
+.tile.from-top{}
+/* bottom tiles slide UP */
+.tile.from-bottom{}
+
+.tile.hit-anim{
+  animation:pop .18s ease-out forwards;
+}
+@keyframes pop{
+  0%{transform:scale(1.1);opacity:1;}
+  100%{transform:scale(0.3);opacity:0;}
+}
+
+/* Floating effects */
+.effect{
+  position:absolute;
+  z-index:10;
+  font-size:clamp(11px,3vw,15px);
+  font-weight:bold;
+  pointer-events:none;
+  animation:rise .5s ease-out forwards;
+  white-space:nowrap;
+  letter-spacing:1px;
+}
+@keyframes rise{
+  0%{opacity:1;transform:translateY(0);}
+  100%{opacity:0;transform:translateY(-40px);}
+}
+
+/* Lane flash */
+.lane.hit-flash{animation:lflash .15s ease-out forwards;}
+@keyframes lflash{
+  0%{background:rgba(255,255,255,.12);}
+  100%{background:transparent;}
+}
+.lane.miss-flash{animation:mflash .25s ease-out forwards;}
+@keyframes mflash{
+  0%{background:rgba(255,60,60,.2);}
+  100%{background:transparent;}
+}
+
+/* Speed flash overlay */
+#speed-flash{
+  position:absolute;inset:0;z-index:20;
+  pointer-events:none;opacity:0;
+  background:rgba(255,255,255,.06);
+}
+#speed-flash.flash{animation:sf .3s ease-out forwards;}
+@keyframes sf{0%{opacity:1;}100%{opacity:0;}}
+
+/* Overlays */
+.overlay{
+  position:absolute;inset:0;
+  background:rgba(0,0,0,.9);
+  display:flex;flex-direction:column;
+  align-items:center;justify-content:center;
+  gap:16px;z-index:50;
+}
+.overlay h1{
+  font-size:clamp(22px,6vw,36px);
+  letter-spacing:4px;
+  color:#fff;
+}
+.overlay p{
+  font-size:clamp(11px,3vw,15px);
+  color:#666;
+  text-align:center;
+  line-height:1.9;
+  letter-spacing:1px;
+}
+.stat{
+  font-size:clamp(13px,3.5vw,18px);
+  color:#aaa;
+  letter-spacing:2px;
+}
+.stat span{color:#fff;font-weight:bold;}
+.btn{
+  font-family:monospace;
+  font-size:clamp(13px,3.5vw,16px);
+  font-weight:bold;
+  letter-spacing:3px;
+  border:2px solid #fff;
+  background:transparent;
+  color:#fff;
+  padding:12px 36px;
+  cursor:pointer;
+  border-radius:2px;
+  transition:background .1s;
+  touch-action:manipulation;
+}
+.btn:active{background:#fff;color:#000;}
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div id="score-val">0</div>
+  <div id="combo-val">x0</div>
+  <div id="life-val">♥</div>
+  <div id="speed-val">LV1</div>
+</div>
+
+<div id="game">
+  <div id="speed-flash"></div>
+  <div id="hit-line"></div>
+  <!-- lanes, targets, tiles injected by JS -->
+  <div id="tile-layer"></div>
+  <div id="effect-layer"></div>
+
+  <div class="overlay" id="overlay-start">
+    <h1>RHYTHM</h1>
+    <p>
+      Tap notes as they reach the line<br>
+      Notes come from TOP and BOTTOM<br>
+      Keys: A &nbsp;S &nbsp;D &nbsp;F &nbsp;G &nbsp;H
+    </p>
+    <button class="btn" id="btn-start">PLAY</button>
+  </div>
+
+  <div class="overlay" id="overlay-over" style="display:none">
+    <h1>MISS</h1>
+    <div class="stat">Score &nbsp;<span id="final-score">0</span></div>
+    <div class="stat">Combo &nbsp;<span id="final-combo">x0</span></div>
+    <div class="stat">Level &nbsp;<span id="final-speed">LV1</span></div>
+    <button class="btn" id="btn-retry">RETRY</button>
+  </div>
+</div>
+
+<script>
+// ── CONFIG ──
+const LANES      = 6;
+const BASE_SPEED = 280;   // px/s
+const SPEED_INC  = 20;
+const TILE_W     = 52;    // tile height (tiles are taller than wide in horizontal lanes)
+const HIT_WIN    = 80;
+const PERF_WIN   = 30;
+const GAP        = 4;
+const DOUBLE_P   = 0.14;
+const KEYS       = ['a','s','d','f','g','h'];
+// Tile colors — one per lane, simple solid
+const COLORS     = ['#e74c3c','#e67e22','#f1c40f','#2ecc71','#3498db','#9b59b6'];
+
+// ── STATE ──
+let tiles=[], score=0, combo=0, maxCombo=0, lives=1;
+let speed=BASE_SPEED, speedLevel=1;
+let spawnTimer=0, speedTimer=0;
+let lastTime=null, rafId=null;
+let running=false, dead=false, tileId=0;
+
+const game     = document.getElementById('game');
+const tilLayer = document.getElementById('tile-layer');
+const effLayer = document.getElementById('effect-layer');
+const hitLine  = document.getElementById('hit-line');
+const scoreEl  = document.getElementById('score-val');
+const comboEl  = document.getElementById('combo-val');
+const lifeEl   = document.getElementById('life-val');
+const speedEl  = document.getElementById('speed-val');
+const sflash   = document.getElementById('speed-flash');
+const oStart   = document.getElementById('overlay-start');
+const oOver    = document.getElementById('overlay-over');
+
+// ── LAYOUT ──
+// Lanes are vertical columns. Hit zone is a horizontal line at 50%.
+// Tiles come from TOP (y goes from negative to hitY) or from BOTTOM (y goes from >height to hitY).
+
+function laneW()  { return game.clientWidth / LANES; }
+function laneX(i) { return i * laneW(); }
+function tileW()  { return laneW() - GAP*2; }
+function hitY()   { return game.clientHeight / 2; }
+function targetR(){ return Math.min(laneW()*0.32, 24); }
+
+function buildLayout() {
+  document.querySelectorAll('.lane,.target').forEach(e=>e.remove());
+  const lw = laneW();
+  const hy = hitY();
+  const r  = targetR();
+
+  for(let i=0;i<LANES;i++){
+    const lane = document.createElement('div');
+    lane.className = 'lane';
+    lane.id = 'lane-'+i;
+    lane.style.cssText = `left:${i*lw}px;width:${lw}px;`;
+    game.insertBefore(lane, game.firstChild);
+
+    const tgt = document.createElement('div');
+    tgt.className = 'target';
+    tgt.id = 'tgt-'+i;
+    tgt.style.cssText = `
+      left:${i*lw + lw/2}px;
+      top:${hy}px;
+      width:${r*2}px;height:${r*2}px;
+    `;
+    game.insertBefore(tgt, game.firstChild);
+  }
+
+  hitLine.style.top = hy + 'px';
+
+  // Reposition in-flight tiles
+  for(const t of tiles){
+    t.el.style.left = (laneX(t.lane) + GAP) + 'px';
+    t.el.style.width = tileW() + 'px';
+  }
+}
+
+// ── SPAWN ──
+function spawnGap() {
+  return Math.max(350, 900 - (speed - BASE_SPEED) * 3.0);
+}
+
+function spawnTile() {
+  const isDouble = Math.random() < DOUBLE_P;
+  if(isDouble){
+    const lane1 = Math.floor(Math.random()*LANES);
+    let lane2;
+    do { lane2 = Math.floor(Math.random()*LANES); } while(lane2===lane1);
+    const gid = 'dbl-'+tileId;
+    createTile(lane1, true, gid);
+    createTile(lane2, true, gid);
+  } else {
+    createTile(Math.floor(Math.random()*LANES), false, null);
+  }
+}
+
+function createTile(lane, isDouble, groupId) {
+  // Randomly from top or bottom
+  const fromTop = Math.random() < 0.5;
+  const el = document.createElement('div');
+  el.className = 'tile' + (isDouble ? ' double-note' : '');
+  const tw = tileW();
+  const col = COLORS[lane];
+  const gh = game.clientHeight;
+  const startY = fromTop ? -TILE_W : gh;
+
+  el.style.cssText = `
+    left:${laneX(lane)+GAP}px;
+    width:${tw}px;
+    height:${TILE_W}px;
+    top:${startY}px;
+    background:${col};
+    opacity:${isDouble?1:0.85};
+    ${isDouble ? 'border:2px solid #fff;box-shadow:0 0 12px rgba(255,255,255,.4);' : ''}
+  `;
+  if(isDouble) el.textContent = '✦';
+
+  tilLayer.appendChild(el);
+  const tobj = {
+    id: tileId++, lane,
+    y: startY,
+    fromTop,   // true = moving downward, false = moving upward
+    el, isDouble, groupId, hit:false
+  };
+  tiles.push(tobj);
+}
+
+// ── HIT DETECTION ──
+function getTileAtLane(lane) {
+  let best=null, bestDist=Infinity;
+  const hy = hitY();
+  for(const t of tiles){
+    if(t.lane!==lane||t.hit) continue;
+    // tile centre y
+    const cy = t.y + TILE_W/2;
+    const dist = Math.abs(cy - hy);
+    if(dist < HIT_WIN && dist < bestDist){ best=t; bestDist=dist; }
+  }
+  return best;
+}
+
+function getTileAtPoint(px, py) {
+  const lane = Math.floor(px / laneW());
+  if(lane < 0 || lane >= LANES) return null;
+  return getTileAtLane(lane);
+}
+
+// ── INPUT ──
+game.addEventListener('pointerdown', e=>{
+  if(!running||dead) return;
+  e.preventDefault();
+  const rect = game.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+  const t = getTileAtPoint(px, py);
+  if(t) hitTile(t);
+  else {
+    const lane = Math.floor(px / laneW());
+    if(lane >= 0 && lane < LANES) flashLane(lane, false);
+  }
+}, {passive:false});
+
+document.addEventListener('keydown', e=>{
+  if(!running||dead) return;
+  const lane = KEYS.indexOf(e.key.toLowerCase());
+  if(lane===-1) return;
+  const t = getTileAtLane(lane);
+  if(t) hitTile(t);
+  else flashLane(lane, false);
+});
+
+// ── HIT ──
+function hitTile(tobj) {
+  if(tobj.hit) return;
+  tobj.hit = true;
+  const cy = tobj.y + TILE_W/2;
+  const dist = Math.abs(cy - hitY());
+  const perfect = dist < PERF_WIN;
+
+  tobj.el.classList.add('hit-anim');
+  setTimeout(()=>{ tobj.el.remove(); tiles=tiles.filter(t=>t!==tobj); }, 200);
+
+  combo++;
+  if(combo>maxCombo) maxCombo=combo;
+  score += perfect ? 100*combo : 50*combo;
+  scoreEl.textContent = score;
+  comboEl.textContent = 'x'+combo;
+
+  flashLane(tobj.lane, true);
+  showEffect(tobj.lane, tobj.y, perfect ? 'PERFECT' : 'GOOD', perfect?'#fff':'#aaa');
+}
+
+function flashLane(i, isHit) {
+  const lane = document.getElementById('lane-'+i);
+  const tgt  = document.getElementById('tgt-'+i);
+  if(lane){
+    lane.classList.remove('hit-flash','miss-flash');
+    void lane.offsetWidth;
+    lane.classList.add(isHit ? 'hit-flash' : 'miss-flash');
+  }
+  if(tgt && isHit){
+    tgt.classList.add('lit');
+    setTimeout(()=>tgt.classList.remove('lit'), 140);
+  }
+}
+
+function showEffect(lane, tileY, text, color) {
+  const el = document.createElement('div');
+  el.className = 'effect';
+  const x = laneX(lane) + laneW()/2;
+  const y = Math.min(Math.max(tileY, 10), game.clientHeight - 40);
+  el.style.cssText = `left:${x}px;top:${y}px;color:${color};transform:translateX(-50%);`;
+  el.textContent = text;
+  effLayer.appendChild(el);
+  setTimeout(()=>el.remove(), 560);
+}
+
+function missLane(lane) {
+  combo=0; comboEl.textContent='x0';
+  const laneEl = document.getElementById('lane-'+lane);
+  if(laneEl){ laneEl.classList.remove('miss-flash'); void laneEl.offsetWidth; laneEl.classList.add('miss-flash'); }
+  showEffect(lane, hitY(), 'MISS', '#ff4444');
+  loseLife();
+}
+
+function loseLife() {
+  lives--;
+  lifeEl.textContent = lives > 0 ? '♥' : '✕';
+  if(lives <= 0) endGame();
+}
+
+// ── GAME LOOP ──
+function loop(ts) {
+  if(dead) return;
+  if(!lastTime) lastTime=ts;
+  const dt = Math.min((ts-lastTime)/1000, 0.05);
+  lastTime=ts;
+
+  speedTimer += dt*1000;
+  if(speedTimer >= 5000){
+    speedTimer=0; speed+=SPEED_INC; speedLevel++;
+    speedEl.textContent = 'LV'+speedLevel;
+    sflash.classList.remove('flash'); void sflash.offsetWidth; sflash.classList.add('flash');
+  }
+
+  spawnTimer += dt*1000;
+  if(spawnTimer >= spawnGap()){ spawnTimer=0; spawnTile(); }
+
+  const hy = hitY();
+  const gh = game.clientHeight;
+
+  for(const t of tiles){
+    if(t.hit) continue;
+    if(t.fromTop){
+      t.y += speed*dt;
+    } else {
+      t.y -= speed*dt;
+    }
+    t.el.style.top = t.y+'px';
+  }
+
+  // Miss detection — tile has passed the hit line by more than TILE_W
+  const missed = tiles.filter(t => {
+    if(t.hit) return false;
+    const cy = t.y + TILE_W/2;
+    if(t.fromTop  && cy > hy + TILE_W) return true;
+    if(!t.fromTop && cy < hy - TILE_W) return true;
+    return false;
+  });
+
+  for(const t of missed){
+    t.el.remove();
+    tiles = tiles.filter(x=>x!==t);
+    missLane(t.lane);
+    if(dead) return;
+  }
+
+  rafId = requestAnimationFrame(loop);
+}
+
+// ── START / END ──
+function startGame() {
+  if(rafId) cancelAnimationFrame(rafId);
+  tiles.forEach(t=>t.el.remove());
+  tilLayer.innerHTML=''; effLayer.innerHTML='';
+  tiles=[]; score=0; combo=0; maxCombo=0; lives=1;
+  speed=BASE_SPEED; speedLevel=1;
+  spawnTimer=0; speedTimer=0; lastTime=null; dead=false; tileId=0;
+  scoreEl.textContent='0';
+  comboEl.textContent='x0';
+  lifeEl.textContent='♥';
+  speedEl.textContent='LV1';
+  oStart.style.display='none';
+  oOver.style.display='none';
+  buildLayout();
+  running=true;
+  setTimeout(()=>{ rafId=requestAnimationFrame(loop); }, 60);
+}
+
+function endGame() {
+  dead=true; running=false;
+  document.getElementById('final-score').textContent = score;
+  document.getElementById('final-combo').textContent = 'x'+maxCombo;
+  document.getElementById('final-speed').textContent = 'LV'+speedLevel;
+  oOver.style.display='flex';
+}
+
+document.getElementById('btn-start').addEventListener('click', e=>{e.preventDefault();startGame();});
+document.getElementById('btn-retry').addEventListener('click', e=>{e.preventDefault();startGame();});
+document.getElementById('btn-start').addEventListener('pointerdown', e=>e.stopPropagation(), {passive:true});
+document.getElementById('btn-retry').addEventListener('pointerdown', e=>e.stopPropagation(), {passive:true});
+
+window.addEventListener('resize', ()=>{ if(running) buildLayout(); });
+buildLayout();
+</script>
+</body>
+</html>
